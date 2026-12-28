@@ -4,6 +4,14 @@ on:
   push:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'رقم الإصدار للنشر، مثال v0.1.0 — اتركه فارغاً للبناء فقط'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -23,3 +31,10 @@ jobs:
         with:
           name: CaptainPro-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish Release
+        if: github.event_name == 'workflow_dispatch' && inputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk CaptainPro-${{ inputs.version }}.apk
+          gh release create "${{ inputs.version }}" "CaptainPro-${{ inputs.version }}.apk" --title "كابتن برو ${{ inputs.version }}" --notes "أول نسخة تجريبية من كابتن برو لكباتن النقل الذكي: الدخل اليومي، المصاريف (بنزين وعمولة شركة وصيانة)، وصافي ربح اليوم والشهر. التثبيت: نزّل ملف CaptainPro-${{ inputs.version }}.apk وثبّته، ووافق على التثبيت من مصدر غير معروف لو طلب الموبايل." --target main
