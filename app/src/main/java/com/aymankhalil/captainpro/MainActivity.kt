@@ -11,6 +11,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -65,6 +66,7 @@ class MainActivity : Activity() {
     private var gearboxLast = 0L
     private var historyFilter = "all"
     private var iconSize = "medium" // small | medium (الأقرب للأصل) | large
+    private var uiSize = "medium" // حجم الخط والكروت: small | medium (مقاسات الأصل) | large
     private var currentTab = "home"
     private var reportYear = ""
     private lateinit var rootLayout: LinearLayout
@@ -79,6 +81,11 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         loadAll()
+        buildRoot()
+        showHome()
+    }
+
+    private fun buildRoot() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setBackgroundColor(slate100)
             layoutDirection = View.LAYOUT_DIRECTION_RTL
@@ -86,7 +93,7 @@ class MainActivity : Activity() {
         root.addView(header())
         val scroll = ScrollView(this)
         content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(24))
+            orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(14), dp(14), dp(20))
         }
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -94,10 +101,27 @@ class MainActivity : Activity() {
         root.addView(bottomBarView)
         rootLayout = root
         setContentView(root)
-        showHome()
     }
 
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun showCurrentTab() {
+        when (currentTab) {
+            "history" -> showHistory()
+            "reports" -> showReports()
+            "settings" -> showSettings()
+            "add" -> showAddExpense()
+            else -> showHome()
+        }
+    }
+
+    // عامل حجم الخط والكروت: المتوسط = مقاسات التطبيق الأصلي، الكبير قريب من الشكل الحالي قبل التصغير
+    private fun uiFactor(): Float = when (uiSize) { "small" -> 0.85f; "large" -> 1.3f; else -> 1f }
+    private fun dp(v: Int): Int {
+        val scaled = (v * uiFactor() * resources.displayMetrics.density).toInt()
+        return if (v > 0 && scaled < 1) 1 else scaled
+    }
+    // الخط بوحدة dp مش sp، عشان تكبير خط الموبايل ما يضخمش التطبيق ويكسر النصوص زي ما حصل
+    private fun TextView.setUiTextSize(size: Float) =
+        setTextSize(TypedValue.COMPLEX_UNIT_DIP, size * uiFactor())
     // أحجام الأيقونات: المتوسط مطابق لمقاسات الأصل (بنود 32، حركات 40، شريط سفلي 18)
     private fun iconBoxDp(kind: String): Int = when (kind) {
         "cat" -> when (iconSize) { "small" -> 24; "large" -> 48; else -> 34 }
@@ -128,15 +152,15 @@ class MainActivity : Activity() {
 
     private fun tv(text: String, size: Float = 15f, color: Int = slate800, bold: Boolean = false) =
         TextView(this).apply {
-            this.text = text; textSize = size; setTextColor(color)
+            this.text = text; setUiTextSize(size); setTextColor(color)
             if (bold) typeface = Typeface.DEFAULT_BOLD
         }
 
     private fun card(dark: Boolean = false) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         background = bg(if (dark) slate900 else Color.WHITE, 24)
-        setPadding(dp(16), dp(16), dp(16), dp(16))
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) }
+        setPadding(dp(14), dp(14), dp(14), dp(14))
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
     }
 
     private fun row(vararg views: View) = LinearLayout(this).apply {
@@ -147,17 +171,17 @@ class MainActivity : Activity() {
         LinearLayout.LayoutParams(0, -2, w).also { v.layoutParams = it }
 
     private fun bigButton(text: String, color: Int, action: () -> Unit) = Button(this).apply {
-        this.text = text; textSize = 17f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
-        background = bg(color, 18); setPadding(0, dp(14), 0, dp(14))
+        this.text = text; setUiTextSize(15f); setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
+        background = bg(color, 16); setPadding(0, dp(11), 0, dp(11))
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
         setOnClickListener { action() }
     }
 
     private fun input(hint: String, numeric: Boolean = false, decimal: Boolean = false) =
         EditText(this).apply {
-            this.hint = hint; textSize = 16f; setTextColor(slate800)
+            this.hint = hint; setUiTextSize(15f); setTextColor(slate800)
             background = bg(Color.WHITE, 16, 1, c("#CBD5E1"))
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(12), dp(9), dp(12), dp(9))
             if (numeric) inputType = InputType.TYPE_CLASS_NUMBER or
                 if (decimal) InputType.TYPE_NUMBER_FLAG_DECIMAL else 0
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
@@ -199,7 +223,7 @@ class MainActivity : Activity() {
         }
         val titles = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0)
-            addView(tv("كابتن برو", 18f, Color.WHITE, true))
+            addView(tv("كابتن برو", 17f, Color.WHITE, true))
             addView(tv(dateAr, 11f, c("#94A3B8")))
         }
         return LinearLayout(this).apply {
@@ -209,7 +233,7 @@ class MainActivity : Activity() {
                 cornerRadii = floatArrayOf(0f, 0f, 0f, 0f,
                     dp(24).toFloat(), dp(24).toFloat(), dp(24).toFloat(), dp(24).toFloat())
             }
-            setPadding(dp(20), dp(20), dp(20), dp(24))
+            setPadding(dp(16), dp(14), dp(16), dp(18))
             addView(icon); addView(titles, LinearLayout.LayoutParams(0, -2, 1f)); addView(odoCard)
         }
     }
@@ -236,7 +260,7 @@ class MainActivity : Activity() {
             setOnClickListener { action() }
         }
         val plus = Button(this).apply {
-            text = "+"; textSize = 28f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
+            text = "+"; setUiTextSize(26f); setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
             background = bg(blue600, 20)
             layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
                 .apply { setMargins(dp(6), 0, dp(6), 0) }
@@ -388,7 +412,7 @@ class MainActivity : Activity() {
         val quick = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf(50, 100, 200, 500).forEach { v ->
             quick.addView(Button(this).apply {
-                text = "+$v"; setTextColor(c("#34D399")); typeface = Typeface.DEFAULT_BOLD
+                text = "+$v"; setUiTextSize(14f); setTextColor(c("#34D399")); typeface = Typeface.DEFAULT_BOLD
                 background = bg(slate800, 14, 1, c("#334155"))
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), 0, dp(3), dp(10)) }
                 setOnClickListener {
@@ -590,7 +614,7 @@ class MainActivity : Activity() {
         filters.forEach { (key, text) ->
             val active = historyFilter == key
             chips.addView(Button(this).apply {
-                this.text = text; textSize = 13f; typeface = Typeface.DEFAULT_BOLD
+                this.text = text; setUiTextSize(12f); typeface = Typeface.DEFAULT_BOLD
                 setTextColor(when { active -> Color.WHITE; key == "income" -> c("#047857"); else -> slate500 })
                 background = bg(when { active -> slate900; key == "income" -> c("#ECFDF5"); else -> c("#F1F5F9") }, 12)
                 layoutParams = LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(3), 0, dp(3), 0) }
@@ -622,7 +646,7 @@ class MainActivity : Activity() {
                     orientation = LinearLayout.HORIZONTAL
                     years.forEach { y ->
                         addView(Button(this@MainActivity).apply {
-                            text = y; textSize = 13f; typeface = Typeface.DEFAULT_BOLD
+                            text = y; setUiTextSize(12f); typeface = Typeface.DEFAULT_BOLD
                             setTextColor(if (y == year) Color.WHITE else blue600)
                             background = bg(if (y == year) blue600 else c("#EFF6FF"), 12)
                             layoutParams = LinearLayout.LayoutParams(-2, -2)
@@ -754,7 +778,7 @@ class MainActivity : Activity() {
                 13f, slate500).apply { setPadding(0, dp(8), 0, dp(14)) })
             addView(row(*listOf("small" to "صغير", "medium" to "متوسط", "large" to "كبير").map { (key, text) ->
                 Button(this@MainActivity).apply {
-                    this.text = text; textSize = 14f; typeface = Typeface.DEFAULT_BOLD
+                    this.text = text; setUiTextSize(13f); typeface = Typeface.DEFAULT_BOLD
                     val active = iconSize == key
                     setTextColor(if (active) Color.WHITE else slate500)
                     background = bg(if (active) blue600 else c("#F1F5F9"), 14)
@@ -776,6 +800,33 @@ class MainActivity : Activity() {
             }.toTypedArray()))
         })
         content.addView(card().apply {
+            addView(tv("🔤 حجم الخط والكروت", 15f, slate800, true))
+            addView(tv("اختر الحجم اللي يريح عينك، وهيتطبق على طول في كل الشاشات.",
+                12f, slate500).apply { setPadding(0, dp(6), 0, dp(12)) })
+            addView(row(*listOf("small" to "صغير", "medium" to "متوسط", "large" to "كبير").map { (key, text) ->
+                Button(this@MainActivity).apply {
+                    this.text = text; setUiTextSize(13f); typeface = Typeface.DEFAULT_BOLD
+                    val active = uiSize == key
+                    setTextColor(if (active) Color.WHITE else slate500)
+                    background = bg(if (active) blue600 else c("#F1F5F9"), 14)
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                        .apply { setMargins(dp(3), 0, dp(3), 0) }
+                    setOnClickListener {
+                        uiSize = key; saveAll(); buildRoot(); showCurrentTab()
+                        toast("حجم الخط والكروت: $text ✅")
+                    }
+                } as View
+            }.toTypedArray()))
+            addView(tv("معاينة:", 12f, slate500, true).apply { setPadding(0, dp(12), 0, dp(6)) })
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL; background = bg(c("#F8FAFC"), 16, 1, c("#E2E8F0"))
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                addView(tv("زيت المحرك والفلتر", 14f, slate800, true))
+                addView(tv("آخر تغيير: 183,868 كم | القادم: 193,868 كم", 11f, slate500))
+                addView(tv("متبقي: 5,311 كم", 14f, c("#047857"), true))
+            })
+        })
+        content.addView(card().apply {
             addView(tv("🗄️ النسخ الاحتياطي ونقل البيانات", 16f, slate800, true))
             addView(tv("يتم حفظ جميع بياناتك تلقائياً في ذاكرة هاتفك لتعمل بنسبة 100% بدون إنترنت. " +
                 "ويمكنك تصدير نسخة احتياطية أو استعادتها في أي وقت.", 13f, slate500)
@@ -786,7 +837,7 @@ class MainActivity : Activity() {
                 bigButton("⬆ استعادة نسخة", blue600) { importBackup() }.also { weighted(it) }
             ))
             addView(Button(this@MainActivity).apply {
-                text = "مسح جميع البيانات والبدء بسجل جديد"; setTextColor(rose600)
+                text = "مسح جميع البيانات والبدء بسجل جديد"; setUiTextSize(14f); setTextColor(rose600)
                 typeface = Typeface.DEFAULT_BOLD; background = bg(c("#FFF1F2"), 16, 1, c("#FECDD3"))
                 setPadding(0, dp(14), 0, dp(14))
                 layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
@@ -816,7 +867,7 @@ class MainActivity : Activity() {
             put("settings", JSONObject().apply {
                 put("odometer", odometer); put("engineInterval", engineInterval)
                 put("engineLast", engineLast); put("gearboxInterval", gearboxInterval)
-                put("gearboxLast", gearboxLast); put("iconSize", iconSize)
+                put("gearboxLast", gearboxLast); put("iconSize", iconSize); put("uiSize", uiSize)
             })
         }.toString(2)
     }
@@ -855,6 +906,7 @@ class MainActivity : Activity() {
                     gearboxInterval = s.optLong("gearboxInterval", gearboxInterval)
                     gearboxLast = s.optLong("gearboxLast", gearboxLast)
                     iconSize = s.optString("iconSize", iconSize)
+                    uiSize = s.optString("uiSize", uiSize)
                 }
                 txs = restored; saveAll(); refreshHeaderOdo(); toast("تمت استعادة النسخة ✅"); showHome()
             }
@@ -887,7 +939,8 @@ class MainActivity : Activity() {
             .putString("transactions", arr.toString())
             .putLong("odometer", odometer).putLong("engineInterval", engineInterval)
             .putLong("engineLast", engineLast).putLong("gearboxInterval", gearboxInterval)
-            .putLong("gearboxLast", gearboxLast).putString("iconSize", iconSize).apply()
+            .putLong("gearboxLast", gearboxLast).putString("iconSize", iconSize)
+            .putString("uiSize", uiSize).apply()
     }
     private fun loadAll() {
         val prefs = getSharedPreferences("captain_pro", Context.MODE_PRIVATE)
@@ -898,6 +951,8 @@ class MainActivity : Activity() {
         gearboxLast = prefs.getLong("gearboxLast", 0)
         iconSize = prefs.getString("iconSize", "medium") ?: "medium"
         if (iconSize !in listOf("small", "medium", "large")) iconSize = "medium"
+        uiSize = prefs.getString("uiSize", "medium") ?: "medium"
+        if (uiSize !in listOf("small", "medium", "large")) uiSize = "medium"
         txs = mutableListOf()
         runCatching {
             val arr = JSONArray(prefs.getString("transactions", "[]") ?: "[]")
