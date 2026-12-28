@@ -15,6 +15,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -99,16 +100,16 @@ class MainActivity : Activity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     // أحجام الأيقونات: المتوسط مطابق لمقاسات الأصل (بنود 32، حركات 40، شريط سفلي 18)
     private fun iconBoxDp(kind: String): Int = when (kind) {
-        "cat" -> when (iconSize) { "small" -> 28; "large" -> 44; else -> 32 }
-        "tx" -> when (iconSize) { "small" -> 32; "large" -> 50; else -> 40 }
-        "oil" -> when (iconSize) { "small" -> 34; "large" -> 48; else -> 40 }
+        "cat" -> when (iconSize) { "small" -> 24; "large" -> 48; else -> 34 }
+        "tx" -> when (iconSize) { "small" -> 28; "large" -> 56; else -> 42 }
+        "oil" -> when (iconSize) { "small" -> 28; "large" -> 54; else -> 42 }
         else -> 40
     }
     private fun iconTextSp(kind: String): Float = when (kind) {
-        "cat" -> when (iconSize) { "small" -> 13f; "large" -> 18f; else -> 15f }
-        "tx" -> when (iconSize) { "small" -> 14f; "large" -> 18f; else -> 16f }
-        "oil" -> when (iconSize) { "small" -> 16f; "large" -> 20f; else -> 18f }
-        "nav" -> when (iconSize) { "small" -> 16f; "large" -> 20f; else -> 18f }
+        "cat" -> when (iconSize) { "small" -> 11f; "large" -> 22f; else -> 16f }
+        "tx" -> when (iconSize) { "small" -> 12f; "large" -> 24f; else -> 17f }
+        "oil" -> when (iconSize) { "small" -> 13f; "large" -> 24f; else -> 18f }
+        "nav" -> when (iconSize) { "small" -> 14f; "large" -> 24f; else -> 19f }
         else -> 16f
     }
     private fun num(v: Number): String =
@@ -191,9 +192,10 @@ class MainActivity : Activity() {
             setOnClickListener { updateOdometerDialog() }
         }
         refreshHeaderOdo()
-        val icon = tv("🚗", 20f, Color.WHITE).apply {
-            gravity = Gravity.CENTER; background = bg(blue600, 16)
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+        val icon = ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
         }
         val titles = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0)
@@ -748,7 +750,7 @@ class MainActivity : Activity() {
         })
         content.addView(card().apply {
             addView(tv("🔠 حجم الأيقونات", 16f, slate800, true))
-            addView(tv("اختر حجم أيقونات بنود المصروف وحركات السجل والشريط السفلي. المتوسط هو الأقرب لحجم التطبيق الأصلي.",
+            addView(tv("اختر الحجم اللي يريح عينك، وهيتطبق على طول في كل الشاشات.",
                 13f, slate500).apply { setPadding(0, dp(8), 0, dp(14)) })
             addView(row(*listOf("small" to "صغير", "medium" to "متوسط", "large" to "كبير").map { (key, text) ->
                 Button(this@MainActivity).apply {
@@ -764,11 +766,19 @@ class MainActivity : Activity() {
                     }
                 } as View
             }.toTypedArray()))
+            addView(tv("معاينة:", 13f, slate500, true).apply { setPadding(0, dp(14), 0, dp(6)) })
+            addView(row(*listOf("⛽" to "#F59E0B", "💧" to "#059669", "🧾" to "#0F766E", "👛" to "#059669").map { (ic, col) ->
+                tv(ic, iconTextSp("tx"), Color.WHITE).apply {
+                    gravity = Gravity.CENTER; background = bg(c(col), 14)
+                    layoutParams = LinearLayout.LayoutParams(dp(iconBoxDp("tx")), dp(iconBoxDp("tx")))
+                        .apply { setMargins(dp(4), 0, dp(4), 0) }
+                } as View
+            }.toTypedArray()))
         })
         content.addView(card().apply {
             addView(tv("🗄️ النسخ الاحتياطي ونقل البيانات", 16f, slate800, true))
             addView(tv("يتم حفظ جميع بياناتك تلقائياً في ذاكرة هاتفك لتعمل بنسبة 100% بدون إنترنت. " +
-                "يمكنك تصدير نسخة احتياطية كملف JSON أو استعادتها في أي وقت.", 13f, slate500)
+                "ويمكنك تصدير نسخة احتياطية أو استعادتها في أي وقت.", 13f, slate500)
                 .apply { setPadding(0, dp(8), 0, dp(14)) })
             addView(row(
                 bigButton("⬇ تصدير نسخة", emerald600) { exportBackup() }.also { weighted(it) },
