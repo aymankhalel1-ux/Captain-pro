@@ -2,20 +2,21 @@ package com.aymankhalil.captainpro
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.DatePickerDialog
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
-import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
@@ -25,60 +26,60 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.max
+import kotlin.math.min
 
 /**
- * كابتن برو — Captain Pro
- * تطبيق كباتن النقل الذكي: الدخل اليومي، المصاريف (بنزين، عمولة الشركة مع اسم
- * شركة اختياري، صيانة، غسيل، ساحة/جراج، أخرى)، وصافي ربح اليوم والشهر.
- * محوّل من «مدير السيارة الذكي» بنفس روح التصميم: عربي RTL، هيدر غامق،
- * أزرق أساسي، أخضر للدخل، أحمر للمصاريف، كروت بيضاء بحواف دائرية.
- * البيانات محفوظة محلياً فقط، من غير حسابات ولا إنترنت.
+ * كابتن برو — نسخة طبق الأصل من «مدير السيارة الذكي» (ayman-car):
+ * نفس الهيدر والشاشات والبنود والحسابات والألوان، مع تغييرين فقط:
+ * «إيداع السيارة» أصبحت «الدخل اليومي»، وأُضيف بند مصروف «عمولة التطبيق»
+ * مع خانة اسم شركة اختيارية. البيانات محفوظة محلياً، من غير إنترنت.
  */
 class MainActivity : Activity() {
 
-    data class Tx(
-        val id: Long,
-        val type: String,      // "income" أو بند المصروف
-        val amount: Double,
-        val date: String,      // yyyy-MM-dd
-        val company: String,   // اسم الشركة (اختياري)
-        val note: String
-    )
+    data class Tx(val id: Long, val type: String, val amount: Double, val date: String,
+                  val company: String, val note: String, val odometer: Long)
+    data class Cat(val key: String, val label: String, val icon: String, val color: String)
 
-    private val expenseTypes = listOf(
-        "بنزين ووقود",
-        "عمولة الشركة",
-        "صيانة وقطع غيار",
-        "غسيل ونظافة",
-        "إيجار ساحة / جراج",
-        "مصاريف أخرى"
+    private val cats = listOf(
+        Cat("fuel", "بنزين ووقود", "⛽", "#F59E0B"),
+        Cat("engine_oil", "تغيير زيت محرك وفلتر", "💧", "#059669"),
+        Cat("gearbox_oil", "تغيير زيت جيربوكس وفلتر", "⚙️", "#4F46E5"),
+        Cat("maintenance", "صيانة وقطع غيار", "🔧", "#E11D48"),
+        Cat("garage", "إيجار الساحة / الجراج", "🏠", "#9333EA"),
+        Cat("wash", "غسيل ونظافة يومية", "✨", "#0891B2"),
+        Cat("commission", "عمولة التطبيق", "🧾", "#0F766E"),
+        Cat("other", "مصاريف أخرى (تراخيص / كارتة / إكسسوارات)", "💵", "#334155")
     )
+    private fun cat(key: String) = cats.firstOrNull { it.key == key }
 
     private lateinit var content: LinearLayout
+    private lateinit var headerOdo: TextView
     private var txs: MutableList<Tx> = mutableListOf()
+    private var odometer = 0L
+    private var engineInterval = 5000L
+    private var engineLast = 0L
+    private var gearboxInterval = 40000L
+    private var gearboxLast = 0L
+    private var historyFilter = "all"
 
-    // ألوان التطبيق الأصلي (مدير السيارة الذكي)
-    private val slate900 = Color.parseColor("#0F172A")
-    private val slate800 = Color.parseColor("#1E293B")
-    private val slate100 = Color.parseColor("#F1F5F9")
-    private val slate500 = Color.parseColor("#64748B")
-    private val blue600 = Color.parseColor("#2563EB")
-    private val emerald600 = Color.parseColor("#059669")
-    private val rose600 = Color.parseColor("#E11D48")
+    private val slate900 = c("#0F172A"); private val slate800 = c("#1E293B")
+    private val slate100 = c("#F1F5F9"); private val slate500 = c("#64748B")
+    private val blue600 = c("#2563EB"); private val emerald600 = c("#059669")
+    private val rose600 = c("#E11D48"); private val amber500 = c("#F59E0B")
+    private fun c(h: String) = Color.parseColor(h)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        txs = load()
+        loadAll()
         val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(slate100)
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(slate100)
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
         root.addView(header())
         val scroll = ScrollView(this)
         content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(24))
+            orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(24))
         }
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -88,262 +89,715 @@ class MainActivity : Activity() {
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun num(v: Number): String =
+        NumberFormat.getNumberInstance(Locale.US).apply { maximumFractionDigits = 0 }.format(v)
+    private fun money(v: Double) = num(v) + " ج.م"
+    private fun today() = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    private fun monthPrefix() = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
+    private fun yearPrefix() = SimpleDateFormat("yyyy", Locale.US).format(Date())
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
 
-    private fun header(): View = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setBackgroundColor(slate900)
-        setPadding(dp(20), dp(28), dp(20), dp(20))
-        addView(TextView(this@MainActivity).apply {
-            text = "كابتن برو 🚗"
-            textSize = 24f
-            setTextColor(Color.WHITE)
-            typeface = Typeface.DEFAULT_BOLD
-        })
-        addView(TextView(this@MainActivity).apply {
-            text = "الدخل اليومي والمصاريف وصافي الربح"
-            textSize = 14f
-            setTextColor(Color.parseColor("#CBD5E1"))
-        })
-    }
-
-    private fun bottomBar(): View = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        setBackgroundColor(Color.WHITE)
-        setPadding(dp(8), dp(8), dp(8), dp(8))
-        listOf("الرئيسية" to { showHome() }, "السجل" to { showHistory() }, "التقارير" to { showReports() })
-            .forEach { (label, action) ->
-                addView(Button(this@MainActivity).apply {
-                    text = label
-                    setTextColor(blue600)
-                    setBackgroundColor(Color.TRANSPARENT)
-                    setOnClickListener { action() }
-                }, LinearLayout.LayoutParams(0, -2, 1f))
-            }
-    }
-
-    private fun card(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        background = GradientDrawable().apply {
-            setColor(Color.WHITE)
-            cornerRadius = dp(20).toFloat()
+    private fun bg(color: Int, radius: Int = 20, stroke: Int = 0, strokeColor: Int = 0) =
+        GradientDrawable().apply {
+            setColor(color); cornerRadius = dp(radius).toFloat()
+            if (stroke > 0) setStroke(dp(stroke), strokeColor)
         }
+
+    private fun tv(text: String, size: Float = 15f, color: Int = slate800, bold: Boolean = false) =
+        TextView(this).apply {
+            this.text = text; textSize = size; setTextColor(color)
+            if (bold) typeface = Typeface.DEFAULT_BOLD
+        }
+
+    private fun card(dark: Boolean = false) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = bg(if (dark) slate900 else Color.WHITE, 24)
         setPadding(dp(18), dp(18), dp(18), dp(18))
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) }
     }
 
-    private fun title(text: String) = TextView(this).apply {
-        this.text = text
-        textSize = 17f
-        typeface = Typeface.DEFAULT_BOLD
-        setTextColor(slate800)
+    private fun row(vararg views: View) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        views.forEach { addView(it) }
+    }
+    private fun weighted(v: View, w: Float = 1f) =
+        LinearLayout.LayoutParams(0, -2, w).also { v.layoutParams = it }
+
+    private fun bigButton(text: String, color: Int, action: () -> Unit) = Button(this).apply {
+        this.text = text; textSize = 17f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
+        background = bg(color, 18); setPadding(0, dp(14), 0, dp(14))
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
+        setOnClickListener { action() }
     }
 
-    private fun line(label: String, value: String, color: Int = slate800) =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(6), 0, dp(6))
-            addView(TextView(this@MainActivity).apply {
-                text = label; textSize = 15f; setTextColor(slate500)
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(TextView(this@MainActivity).apply {
-                text = value; textSize = 16f; typeface = Typeface.DEFAULT_BOLD; setTextColor(color)
-            })
+    private fun input(hint: String, numeric: Boolean = false, decimal: Boolean = false) =
+        EditText(this).apply {
+            this.hint = hint; textSize = 16f; setTextColor(slate800)
+            background = bg(Color.WHITE, 16, 1, c("#CBD5E1"))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            if (numeric) inputType = InputType.TYPE_CLASS_NUMBER or
+                if (decimal) InputType.TYPE_NUMBER_FLAG_DECIMAL else 0
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
         }
 
-    private fun money(v: Double): String =
-        NumberFormat.getNumberInstance(Locale("ar", "EG")).format(v) + " ج.م"
+    private fun label(text: String, color: Int = slate500) =
+        tv(text, 13f, color, true).apply { setPadding(0, dp(4), 0, dp(4)) }
 
-    private fun today(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-    private fun monthPrefix(): String = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
+    private fun dateField(initial: String = today()): EditText {
+        val f = input("التاريخ *")
+        f.setText(initial); f.isFocusable = false
+        f.setOnClickListener {
+            val parts = f.text.toString().split("-").mapNotNull { it.toIntOrNull() }
+            val cal = Calendar.getInstance()
+            if (parts.size == 3) cal.set(parts[0], parts[1] - 1, parts[2])
+            DatePickerDialog(this, { _, y, m, d ->
+                f.setText(String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d))
+            }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show()
+        }
+        return f
+    }
 
+    // ---------- الهيدر والشريط السفلي (زي الأصل) ----------
+    private fun header(): View {
+        val dateAr = SimpleDateFormat("EEEE، d MMMM yyyy", Locale("ar", "EG")).format(Date())
+        headerOdo = tv("", 18f, c("#FBBF24"), true)
+        val odoCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = bg(slate800, 18, 1, c("#334155"))
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            addView(tv("العداد الحالي", 11f, c("#94A3B8")))
+            addView(headerOdo)
+            setOnClickListener { updateOdometerDialog() }
+        }
+        refreshHeaderOdo()
+        val icon = tv("🚗", 26f, Color.WHITE).apply {
+            gravity = Gravity.CENTER; background = bg(blue600, 18)
+            layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
+        }
+        val titles = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0)
+            addView(tv("كابتن برو", 22f, Color.WHITE, true))
+            addView(tv(dateAr, 12f, c("#94A3B8")))
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(slate900); setPadding(dp(16), dp(24), dp(16), dp(18))
+            addView(icon); addView(titles, LinearLayout.LayoutParams(0, -2, 1f)); addView(odoCard)
+        }
+    }
+    private fun refreshHeaderOdo() { if (::headerOdo.isInitialized) headerOdo.text = "🕐 ${num(odometer)} كم" }
+
+    private fun updateOdometerDialog() {
+        val f = input("القراءة الحالية للعداد (كم)", numeric = true).apply { setText(odometer.toString()) }
+        AlertDialog.Builder(this).setTitle("تحديث قراءة العداد").setView(f)
+            .setPositiveButton("تحديث") { _, _ ->
+                val v = f.text.toString().toLongOrNull()
+                if (v != null && v >= 0) { odometer = v; saveAll(); refreshHeaderOdo(); showHome(); toast("تم تحديث العداد ✅") }
+                else toast("ادخل قراءة صحيحة")
+            }.setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun bottomBar(): View {
+        fun item(icon: String, text: String, action: () -> Unit) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, dp(6)); isClickable = true
+            addView(tv(icon, 20f, slate500).apply { gravity = Gravity.CENTER })
+            addView(tv(text, 11f, slate500, true).apply { gravity = Gravity.CENTER })
+            setOnClickListener { action() }
+        }
+        val plus = Button(this).apply {
+            text = "+"; textSize = 30f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
+            background = bg(blue600, 20)
+            layoutParams = LinearLayout.LayoutParams(dp(62), dp(62))
+                .apply { setMargins(dp(6), 0, dp(6), 0) }
+            setOnClickListener { showAddExpense() }
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.WHITE); setPadding(dp(6), dp(6), dp(6), dp(6))
+            addView(item("🏠", "الرئيسية") { showHome() }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(item("☰", "السجل الشامل") { showHistory() }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(plus)
+            addView(item("📊", "التقارير") { showReports() }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(item("⚙️", "الإعدادات") { showSettings() }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+    }
+
+    // ---------- حسابات ----------
     private fun sums(filter: (Tx) -> Boolean): Triple<Double, Double, Double> {
         val income = txs.filter { it.type == "income" && filter(it) }.sumOf { it.amount }
         val expense = txs.filter { it.type != "income" && filter(it) }.sumOf { it.amount }
         return Triple(income, expense, income - expense)
     }
 
-    private fun summaryCard(heading: String, filter: (Tx) -> Boolean): View {
-        val (income, expense, net) = sums(filter)
+    private fun oilCard(title: String, icon: String, iconColor: String, last: Long, interval: Long, barColor: Int): View {
+        val next = last + interval
+        val remaining = next - odometer
+        val used = if (interval > 0) ((odometer - last).toDouble() / interval * 100) else 0.0
+        val pct = min(100, max(0, used.toInt()))
+        val overdue = remaining <= 0
+        val warn = !overdue && remaining <= 500
+        val badgeText = when { overdue -> "حان التغيير!"; warn -> "اقترب الموعد"; else -> "حالة آمنة" }
+        val badgeBg = when { overdue -> c("#FFE4E6"); warn -> c("#FEF3C7"); else -> c("#D1FAE5") }
+        val badgeFg = when { overdue -> rose600; warn -> c("#92400E"); else -> c("#047857") }
+        val iconBox = tv(icon, 20f, Color.WHITE).apply {
+            gravity = Gravity.CENTER; background = bg(c(iconColor), 16)
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+        }
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0)
+            addView(tv(title, 16f, slate800, true))
+            addView(tv("آخر تغيير: ${num(last)} كم | القادم: ${num(next)} كم", 12f, slate500))
+        }
+        val badge = tv(badgeText, 12f, badgeFg, true).apply {
+            background = bg(badgeBg, 14); setPadding(dp(12), dp(5), dp(12), dp(5))
+        }
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; background = bg(c("#E2E8F0"), 8)
+            layoutParams = LinearLayout.LayoutParams(-1, dp(10)).apply { topMargin = dp(8) }
+            val fill = View(this@MainActivity).apply {
+                background = bg(if (overdue) rose600 else if (warn) amber500 else barColor, 8)
+            }
+            // RTL: التعبئة من اليمين زي الأصل
+            addView(fill, LinearLayout.LayoutParams(0, -1, pct.toFloat()))
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, -1, (100 - pct).toFloat()))
+        }
         return card().apply {
-            addView(title(heading))
-            addView(line("الدخل اليومي", money(income), emerald600))
-            addView(line("المصاريف", money(expense), rose600))
-            addView(line("صافي الربح", money(net), if (net >= 0) emerald600 else rose600))
+            addView(row(iconBox, texts.also { weighted(it) }, badge))
+            val remText = when {
+                overdue -> "تجاوزت الموعد بـ ${num(-remaining)} كم"
+                warn -> "متبقي: ${num(remaining)} كم فقط"
+                else -> "متبقي: ${num(remaining)} كم"
+            }
+            addView(row(
+                tv(remText, 14f, if (overdue) rose600 else c("#047857"), true).also { weighted(it) },
+                tv("$pct%", 13f, slate500)
+            ).apply { setPadding(0, dp(10), 0, 0) })
+            addView(bar)
         }
     }
 
+    private fun txRow(tx: Tx, deletable: Boolean = false): View {
+        val isIncome = tx.type == "income"
+        val category = cat(tx.type)
+        val iconBox = tv(if (isIncome) "👛" else category?.icon ?: "💵", 18f, Color.WHITE).apply {
+            gravity = Gravity.CENTER
+            background = bg(if (isIncome) emerald600 else c(category?.color ?: "#334155"), 16)
+            layoutParams = LinearLayout.LayoutParams(dp(50), dp(50))
+        }
+        val titleText = when {
+            isIncome -> "الدخل اليومي"
+            tx.type == "commission" && tx.company.isNotBlank() -> "عمولة التطبيق — ${tx.company}"
+            else -> category?.label ?: tx.type
+        }
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(10), 0)
+            if (isIncome) addView(tv("الدخل اليومي", 11f, c("#047857"), true).apply {
+                background = bg(c("#A7F3D0"), 10); setPadding(dp(8), dp(2), dp(8), dp(2))
+            })
+            addView(tv(titleText, 15f, slate800, true))
+            addView(tv(tx.date, 12f, slate500))
+            if (tx.note.isNotBlank()) addView(tv(tx.note, 12f, slate500))
+            if (!isIncome && tx.odometer > 0) addView(tv("${num(tx.odometer)} كم", 12f, c("#92400E"), true).apply {
+                background = bg(c("#FEF3C7"), 10); setPadding(dp(8), dp(2), dp(8), dp(2))
+            })
+        }
+        val amount = tv((if (isIncome) "+" else "-") + money(tx.amount), 16f,
+            if (isIncome) emerald600 else rose600, true)
+        val views = mutableListOf<View>(iconBox, texts.also { weighted(it) }, amount)
+        if (deletable) views.add(tv("🗑️", 18f, slate500).apply {
+            setPadding(dp(10), dp(8), dp(2), dp(8)); isClickable = true
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity).setTitle("حذف الحركة؟")
+                    .setMessage("هتتمسح الحركة دي نهائياً.")
+                    .setPositiveButton("احذف") { _, _ -> txs.remove(tx); saveAll(); showHistory(); toast("اتحذفت") }
+                    .setNegativeButton("تراجع", null).show()
+            }
+        })
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = bg(if (isIncome) c("#ECFDF5") else Color.WHITE, 18, 1,
+                if (isIncome) c("#A7F3D0") else c("#E2E8F0"))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
+            views.forEach { addView(it) }
+        }
+    }
+
+    // ---------- الرئيسية ----------
     private fun showHome() {
         content.removeAllViews()
-        content.addView(summaryCard("ملخص اليوم") { it.date == today() })
-        content.addView(summaryCard("ملخص الشهر الحالي") { it.date.startsWith(monthPrefix()) })
-        content.addView(Button(this).apply {
-            text = "➕ إضافة الدخل اليومي"
-            textSize = 17f
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply { setColor(emerald600); cornerRadius = dp(14).toFloat() }
-            setPadding(0, dp(14), 0, dp(14))
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
-            setOnClickListener { showAdd(income = true) }
+        content.addView(row(
+            tv("🔔 متابعة الزيوت والصيانة الدورية", 16f, slate800, true).also { weighted(it) },
+            tv("ضبط المسافات", 13f, blue600, true).apply {
+                isClickable = true; setOnClickListener { showSettings() }
+            }
+        ).apply { setPadding(0, 0, 0, dp(10)) })
+        content.addView(oilCard("زيت المحرك والفلتر", "💧", "#059669", engineLast, engineInterval, c("#10B981")))
+        content.addView(oilCard("زيت الجيربوكس الأوتوماتيك والفلتر", "⚙️", "#4F46E5", gearboxLast, gearboxInterval, c("#6366F1")))
+
+        // كارت الدخل اليومي الغامق (كان: إضافة مصروف / إيداع للسيارة)
+        val amount = input("المبلغ (ج.م)", numeric = true, decimal = true).apply {
+            setTextColor(Color.WHITE); setHintTextColor(c("#94A3B8"))
+            background = bg(slate800, 16, 1, c("#334155"))
+        }
+        val date = dateField().apply {
+            setTextColor(Color.WHITE); background = bg(slate800, 16, 1, c("#334155"))
+        }
+        val quick = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf(50, 100, 200, 500).forEach { v ->
+            quick.addView(Button(this).apply {
+                text = "+$v"; setTextColor(c("#34D399")); typeface = Typeface.DEFAULT_BOLD
+                background = bg(slate800, 14, 1, c("#334155"))
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), 0, dp(3), dp(10)) }
+                setOnClickListener {
+                    val cur = amount.text.toString().toDoubleOrNull() ?: 0.0
+                    amount.setText(num(cur + v))
+                }
+            })
+        }
+        content.addView(card(dark = true).apply {
+            addView(tv("👛 الدخل اليومي", 18f, Color.WHITE, true))
+            addView(tv("أدخل دخل اليوم من الرحلات في أي تاريخ", 13f, c("#94A3B8"))
+                .apply { setPadding(0, dp(4), 0, dp(12)) })
+            addView(row(amount.also { weighted(it, 1.4f) },
+                View(this@MainActivity).apply { layoutParams = LinearLayout.LayoutParams(dp(10), 1) },
+                date.also { weighted(it, 1f) }))
+            addView(quick)
+            addView(bigButton("➕ إضافة الدخل اليومي", emerald600) {
+                val v = amount.text.toString().replace(",", "").toDoubleOrNull()
+                if (v == null || v <= 0) { toast("ادخل مبلغ صحيح"); return@bigButton }
+                txs.add(Tx(System.currentTimeMillis(), "income", v, date.text.toString(), "", "", 0))
+                saveAll(); toast("تمت إضافة الدخل اليومي ✅"); showHome()
+            })
         })
-        content.addView(Button(this).apply {
-            text = "➕ إضافة مصروف"
-            textSize = 17f
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply { setColor(blue600); cornerRadius = dp(14).toFloat() }
-            setPadding(0, dp(14), 0, dp(14))
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) }
-            setOnClickListener { showAdd(income = false) }
-        })
+
+        // ملخص ميزانية الشهر الحالي
+        val (income, expense, net) = sums { it.date.startsWith(monthPrefix()) }
+        val monthName = SimpleDateFormat("MMMM yyyy", Locale("ar", "EG")).format(Date())
+        fun statBox(title: String, value: Double, color: Int) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = bg(c("#F8FAFC"), 16, 1, c("#E2E8F0"))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            addView(tv(title, 12f, slate500, true))
+            addView(tv(money(value), 18f, color, true))
+        }
         content.addView(card().apply {
-            addView(title("أحدث العمليات"))
-            val recent = txs.sortedByDescending { it.id }.take(5)
-            if (recent.isEmpty()) addView(line("لا توجد عمليات مسجلة بعد", ""))
+            addView(row(tv("ملخص ميزانية الشهر الحالي", 16f, slate800, true).also { weighted(it) },
+                tv(monthName, 12f, slate500)))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = bg(if (net >= 0) c("#ECFDF5") else c("#FFF1F2"), 18)
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                layoutParams = LinearLayout.LayoutParams(-1, -2)
+                    .apply { topMargin = dp(12); bottomMargin = dp(12) }
+                addView(tv(if (net >= 0) "المتبقي من ميزانية الشهر (فائض)" else "العجز في ميزانية الشهر",
+                    13f, if (net >= 0) c("#047857") else rose600, true))
+                addView(tv("↗ " + money(net), 28f, if (net >= 0) emerald600 else rose600, true))
+            })
+            addView(row(
+                statBox("إجمالي الدخل اليومي المضاف", income, emerald600).also { weighted(it) },
+                View(this@MainActivity).apply { layoutParams = LinearLayout.LayoutParams(dp(10), 1) },
+                statBox("إجمالي المصروفات الفعلية", expense, rose600).also { weighted(it) }
+            ))
+        })
+
+        content.addView(card().apply {
+            addView(row(tv("🕐 أحدث العمليات المسجلة", 16f, slate800, true).also { weighted(it) },
+                tv("السجل الشامل", 13f, blue600, true).apply {
+                    isClickable = true; setOnClickListener { showHistory() }
+                }).apply { setPadding(0, 0, 0, dp(12)) })
+            val recent = txs.sortedWith(compareByDescending<Tx> { it.date }.thenByDescending { it.id }).take(5)
+            if (recent.isEmpty()) addView(tv("لا توجد عمليات مسجلة بعد", 14f, slate500))
             recent.forEach { addView(txRow(it)) }
         })
     }
 
-    private fun txRow(tx: Tx): View {
-        val isIncome = tx.type == "income"
-        val label = if (isIncome) "الدخل اليومي" else tx.type
-        val extra = listOf(tx.company, tx.note).filter { it.isNotBlank() }.joinToString(" — ")
-        return line(
-            label + if (extra.isNotEmpty()) "\n$extra" else "",
-            (if (isIncome) "+" else "-") + money(tx.amount),
-            if (isIncome) emerald600 else rose600
-        )
-    }
-
-    private fun field(hint: String, numeric: Boolean = false) = EditText(this).apply {
-        this.hint = hint
-        textSize = 16f
-        if (numeric) inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
-    }
-
-    private fun showAdd(income: Boolean) {
+    // ---------- تسجيل مصروف ----------
+    private fun showAddExpense() {
         content.removeAllViews()
-        val amount = field("المبلغ (ج.م) *", numeric = true)
-        val date = field("التاريخ (سنة-شهر-يوم)").apply { setText(today()) }
-        val company = field("اسم الشركة (اختياري)")
-        val note = field("ملاحظة (اختياري)")
-        val typeSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, expenseTypes)
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
+        var selected = "fuel"
+        val catButtons = mutableMapOf<String, LinearLayout>()
+        val company = input("اسم الشركة (اختياري) — مثال: أوبر / كريم / إندرايف")
+        val companyLabel = label("اسم الشركة (اختياري):")
+        val oilLife = input("صلاحية الزيت الجديد (كم)", numeric = true)
+        val oilLabel = label("صلاحية الزيت الجديد (كم):")
+        val oilHint = tv("سيتم تصفير عداد هذا الزيت وضبط التنبيه القادم تلقائياً.", 12f, slate500)
+        fun refreshSelection() {
+            catButtons.forEach { (key, view) ->
+                view.background = if (key == selected) bg(c("#EFF6FF"), 18, 2, blue600)
+                                  else bg(Color.WHITE, 18, 1, c("#E2E8F0"))
+            }
+            val isCommission = selected == "commission"
+            company.visibility = if (isCommission) View.VISIBLE else View.GONE
+            companyLabel.visibility = company.visibility
+            val isOil = selected == "engine_oil" || selected == "gearbox_oil"
+            oilLife.visibility = if (isOil) View.VISIBLE else View.GONE
+            oilLabel.visibility = oilLife.visibility; oilHint.visibility = oilLife.visibility
+            if (isOil) oilLife.setText((if (selected == "engine_oil") engineInterval else gearboxInterval).toString())
         }
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        cats.chunked(2).forEach { pair ->
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            pair.forEach { category ->
+                val cell = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(12), dp(12), dp(12), dp(12)); isClickable = true
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                        .apply { setMargins(dp(4), dp(4), dp(4), dp(4)) }
+                    addView(tv(category.icon, 18f, Color.WHITE).apply {
+                        gravity = Gravity.CENTER; background = bg(c(category.color), 14)
+                        layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+                    })
+                    addView(tv(category.label, 14f, slate800, true)
+                        .apply { setPadding(dp(10), 0, 0, 0) })
+                    setOnClickListener { selected = category.key; refreshSelection() }
+                }
+                catButtons[category.key] = cell
+                r.addView(cell)
+            }
+            if (pair.size == 1) r.addView(View(this), LinearLayout.LayoutParams(0, -2, 1f))
+            grid.addView(r)
+        }
+        val amount = input("0.00", numeric = true, decimal = true)
+        val date = dateField()
+        val odoField = input("قراءة العداد", numeric = true).apply { setText(odometer.toString()) }
+        val note = input("مثال: تفويلة 92، فلتر زيت أصلي، غسيل كيماوي...")
         content.addView(card().apply {
-            addView(title(if (income) "إضافة الدخل اليومي" else "إضافة مصروف"))
-            if (!income) addView(typeSpinner)
-            addView(amount)
-            addView(date)
-            addView(company)
-            addView(note)
-            addView(Button(this@MainActivity).apply {
-                text = "حفظ"
-                textSize = 17f
-                setTextColor(Color.WHITE)
-                background = GradientDrawable().apply {
-                    setColor(if (income) emerald600 else blue600); cornerRadius = dp(14).toFloat()
-                }
-                setPadding(0, dp(14), 0, dp(14))
-                setOnClickListener {
-                    val value = amount.text.toString().toDoubleOrNull()
-                    val d = date.text.toString().trim()
-                    if (value == null || value <= 0) {
-                        Toast.makeText(this@MainActivity, "ادخل مبلغ صحيح", Toast.LENGTH_SHORT).show()
-                        return@setOnClickListener
+            addView(tv("🧾 تسجيل مصروف أو صيانة جديدة", 18f, slate800, true))
+            addView(label("اختر نوع المصروف أو الصيانة:"))
+            addView(grid)
+            addView(row(
+                LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(label("المبلغ المدفوع (ج.م) *")); addView(amount)
+                }.also { weighted(it) },
+                View(this@MainActivity).apply { layoutParams = LinearLayout.LayoutParams(dp(10), 1) },
+                LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(label("التاريخ *")); addView(date)
+                }.also { weighted(it) }
+            ))
+            addView(companyLabel); addView(company)
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL; background = bg(c("#FFFBEB"), 18, 1, c("#FDE68A"))
+                setPadding(dp(14), dp(12), dp(14), dp(4))
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
+                addView(row(
+                    tv("🕐 قراءة العداد الحالية (كم) *", 14f, c("#92400E"), true).also { weighted(it) },
+                    tv("آخر قراءة: ${num(odometer)} كم", 12f, c("#92400E"), true).apply {
+                        background = bg(c("#FDE68A"), 10); setPadding(dp(8), dp(3), dp(8), dp(3))
                     }
-                    if (!Regex("""\d{4}-\d{2}-\d{2}""").matches(d)) {
-                        Toast.makeText(this@MainActivity, "التاريخ بصيغة سنة-شهر-يوم", Toast.LENGTH_SHORT).show()
-                        return@setOnClickListener
-                    }
-                    txs.add(
-                        Tx(
-                            id = System.currentTimeMillis(),
-                            type = if (income) "income" else expenseTypes[typeSpinner.selectedItemPosition],
-                            amount = value,
-                            date = d,
-                            company = company.text.toString().trim(),
-                            note = note.text.toString().trim()
-                        )
-                    )
-                    save()
-                    Toast.makeText(this@MainActivity, "تم الحفظ ✅", Toast.LENGTH_SHORT).show()
-                    showHome()
+                ))
+                addView(odoField); addView(oilLabel); addView(oilLife); addView(oilHint)
+            })
+            addView(label("تفاصيل / ملاحظات (اختياري)")); addView(note)
+            addView(bigButton("✔ حفظ المصروف", blue600) {
+                val v = amount.text.toString().replace(",", "").toDoubleOrNull()
+                if (v == null || v <= 0) { toast("ادخل المبلغ المدفوع"); return@bigButton }
+                val odo = odoField.text.toString().toLongOrNull() ?: odometer
+                txs.add(Tx(System.currentTimeMillis(), selected, v, date.text.toString(),
+                    if (selected == "commission") company.text.toString().trim() else "",
+                    note.text.toString().trim(), odo))
+                if (odo > odometer) odometer = odo
+                if (selected == "engine_oil") {
+                    engineLast = odo
+                    oilLife.text.toString().toLongOrNull()?.let { if (it > 0) engineInterval = it }
                 }
+                if (selected == "gearbox_oil") {
+                    gearboxLast = odo
+                    oilLife.text.toString().toLongOrNull()?.let { if (it > 0) gearboxInterval = it }
+                }
+                saveAll(); refreshHeaderOdo(); toast("تم حفظ المصروف ✅"); showHome()
             })
         })
+        refreshSelection()
     }
 
+    // ---------- السجل الشامل ----------
     private fun showHistory() {
         content.removeAllViews()
-        content.addView(card().apply {
-            addView(title("السجل الشامل"))
-            if (txs.isEmpty()) addView(line("لا توجد عمليات مسجلة بعد", ""))
-            txs.sortedByDescending { it.id }.forEach { tx ->
-                val row = txRow(tx)
-                row.setOnLongClickListener {
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle("حذف العملية؟")
-                        .setMessage("هتتمسح العملية دي نهائياً.")
-                        .setPositiveButton("احذف") { _, _ ->
-                            txs.remove(tx); save(); showHistory()
-                        }
-                        .setNegativeButton("تراجع", null)
-                        .show()
-                    true
-                }
-                addView(row)
-            }
-            if (txs.isNotEmpty()) addView(line("اضغط مطولاً على أي عملية لحذفها", ""))
-        })
-    }
-
-    private fun showReports() {
-        content.removeAllViews()
-        content.addView(summaryCard("تقرير الشهر الحالي") { it.date.startsWith(monthPrefix()) })
-        content.addView(card().apply {
-            addView(title("توزيع مصاريف الشهر حسب البند"))
-            expenseTypes.forEach { type ->
-                val total = txs.filter { it.type == type && it.date.startsWith(monthPrefix()) }.sumOf { it.amount }
-                addView(line(type, money(total), if (total > 0) rose600 else slate500))
-            }
-        })
-        val cal = Calendar.getInstance()
-        val monthName = SimpleDateFormat("MMMM yyyy", Locale("ar", "EG")).format(cal.time)
-        content.addView(card().apply {
-            addView(title(monthName))
-            addView(line("عدد العمليات هذا الشهر", txs.count { it.date.startsWith(monthPrefix()) }.toString()))
-        })
-    }
-
-    private fun save() {
-        val arr = JSONArray()
-        txs.forEach { tx ->
-            arr.put(JSONObject().apply {
-                put("id", tx.id); put("type", tx.type); put("amount", tx.amount)
-                put("date", tx.date); put("company", tx.company); put("note", tx.note)
+        val filters = listOf(
+            "all" to "الكل", "income" to "الدخل اليومي", "fuel" to "بنزين",
+            "oils" to "زيوت وصيانة", "commission" to "عمولة التطبيق", "garage_wash" to "ساحة وغسيل"
+        )
+        fun matches(tx: Tx) = when (historyFilter) {
+            "all" -> true
+            "income" -> tx.type == "income"
+            "fuel" -> tx.type == "fuel"
+            "oils" -> tx.type in listOf("engine_oil", "gearbox_oil", "maintenance")
+            "commission" -> tx.type == "commission"
+            else -> tx.type in listOf("garage", "wash")
+        }
+        val shown = txs.filter { matches(it) }
+            .sortedWith(compareByDescending<Tx> { it.date }.thenByDescending { it.id })
+        val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val scrollChips = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
+        }
+        filters.forEach { (key, text) ->
+            val active = historyFilter == key
+            chips.addView(Button(this).apply {
+                this.text = text; textSize = 13f; typeface = Typeface.DEFAULT_BOLD
+                setTextColor(if (active) Color.WHITE else slate500)
+                background = bg(if (active) slate900 else c("#F1F5F9"), 16)
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(3), 0, dp(3), 0) }
+                setOnClickListener { historyFilter = key; showHistory() }
             })
         }
-        getSharedPreferences("captain_pro", Context.MODE_PRIVATE).edit()
-            .putString("transactions", arr.toString()).apply()
+        scrollChips.addView(chips)
+        content.addView(card().apply {
+            addView(row(tv("السجل الشامل", 18f, slate800, true).also { weighted(it) },
+                tv("${shown.size} حركة", 12f, slate500, true).apply {
+                    background = bg(c("#F1F5F9"), 12); setPadding(dp(10), dp(4), dp(10), dp(4))
+                }).apply { setPadding(0, 0, 0, dp(12)) })
+            addView(scrollChips)
+            if (shown.isEmpty()) addView(tv("لا توجد حركات في هذا التصنيف", 14f, slate500))
+            shown.forEach { addView(txRow(it, deletable = true)) }
+        })
     }
 
-    private fun load(): MutableList<Tx> {
-        val raw = getSharedPreferences("captain_pro", Context.MODE_PRIVATE)
-            .getString("transactions", "[]") ?: "[]"
-        val list = mutableListOf<Tx>()
-        runCatching {
-            val arr = JSONArray(raw)
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                list.add(
-                    Tx(
-                        o.optLong("id"), o.optString("type"), o.optDouble("amount"),
-                        o.optString("date"), o.optString("company"), o.optString("note")
-                    )
-                )
+    // ---------- التقارير ----------
+    private fun showReports() {
+        content.removeAllViews()
+        val year = yearPrefix()
+        val (yIncome, yExpense, yNet) = sums { it.date.startsWith(year) }
+        content.addView(card(dark = true).apply {
+            addView(row(tv("صافي ميزانية عام $year", 15f, c("#CBD5E1"), true).also { weighted(it) },
+                tv(if (yNet >= 0) "فائض سنوي" else "عجز سنوي", 12f, c("#6EE7B7"), true).apply {
+                    background = bg(c("#065F46"), 14); setPadding(dp(12), dp(5), dp(12), dp(5))
+                }))
+            addView(tv(money(yNet), 34f, if (yNet >= 0) c("#34D399") else c("#FB7185"), true)
+                .apply { setPadding(0, dp(8), 0, dp(8)) })
+            addView(row(
+                LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(tv("إجمالي الدخل اليومي طوال العام", 12f, c("#94A3B8")))
+                    addView(tv(money(yIncome), 18f, Color.WHITE, true))
+                }.also { weighted(it) },
+                LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(tv("إجمالي المصروف طوال العام", 12f, c("#94A3B8")))
+                    addView(tv(money(yExpense), 18f, c("#FB7185"), true))
+                }.also { weighted(it) }
+            ))
+        })
+
+        // كشف الحساب الشهري
+        val months = txs.map { it.date.take(7) }.distinct().sortedDescending()
+        content.addView(card().apply {
+            addView(tv("📅 كشف الحساب الشهري (الدخل مقابل المصروف)", 16f, slate800, true)
+                .apply { setPadding(0, 0, 0, dp(12)) })
+            if (months.isEmpty()) addView(tv("لا توجد بيانات بعد", 14f, slate500))
+            months.forEach { m ->
+                val (inc, exp, net) = sums { it.date.startsWith(m) }
+                val parsed = runCatching {
+                    val d = SimpleDateFormat("yyyy-MM", Locale.US).parse(m)!!
+                    SimpleDateFormat("MMMM yyyy", Locale("ar", "EG")).format(d)
+                }.getOrDefault(m)
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = bg(c("#F8FAFC"), 16, 1, c("#E2E8F0"))
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
+                    addView(LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(tv(parsed, 15f, slate800, true))
+                        addView(tv("الدخل: ${num(inc)}  |  المصروف: ${num(exp)}", 12f, slate500))
+                    }.also { weighted(it) })
+                    addView(LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = bg(if (net >= 0) c("#ECFDF5") else c("#FFF1F2"), 14, 1,
+                            if (net >= 0) c("#A7F3D0") else c("#FECDD3"))
+                        setPadding(dp(12), dp(8), dp(12), dp(8))
+                        addView(tv(if (net >= 0) "فائض متبقي" else "عجز", 11f,
+                            if (net >= 0) c("#047857") else rose600, true))
+                        addView(tv((if (net >= 0) "+" else "") + money(net), 16f,
+                            if (net >= 0) emerald600 else rose600, true))
+                    })
+                })
             }
+        })
+
+        // توزيع المصاريف حسب الفئة (العام الحالي)
+        val totals = cats.map { category ->
+            category to txs.filter { it.type == category.key && it.date.startsWith(year) }.sumOf { it.amount }
+        }.filter { it.second > 0 }.sortedByDescending { it.second }
+        content.addView(card().apply {
+            addView(tv("📊 توزيع المصاريف حسب الفئة", 16f, slate800, true)
+                .apply { setPadding(0, 0, 0, dp(12)) })
+            if (totals.isEmpty()) addView(tv("لا توجد مصاريف هذا العام بعد", 14f, slate500))
+            totals.forEach { (category, total) ->
+                val pct = if (yExpense > 0) (total / yExpense * 100).toInt() else 0
+                addView(row(tv(category.label, 14f, slate800, true).also { weighted(it) },
+                    tv("${money(total)} ($pct%)", 14f, slate800, true)))
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL; background = bg(c("#F1F5F9"), 8)
+                    layoutParams = LinearLayout.LayoutParams(-1, dp(10))
+                        .apply { topMargin = dp(6); bottomMargin = dp(14) }
+                    addView(View(this@MainActivity).apply { background = bg(c(category.color), 8) },
+                        LinearLayout.LayoutParams(0, -1, pct.toFloat()))
+                    addView(View(this@MainActivity), LinearLayout.LayoutParams(0, -1, (100 - pct).toFloat()))
+                })
+            }
+        })
+    }
+
+    // ---------- الإعدادات ----------
+    private fun showSettings() {
+        content.removeAllViews()
+        val odo = input("قراءة العداد الحالية", numeric = true).apply { setText(odometer.toString()) }
+        val eInterval = input("مسافة التغيير", numeric = true).apply { setText(engineInterval.toString()) }
+        val eLast = input("عداد آخر تغيير", numeric = true).apply { setText(engineLast.toString()) }
+        val gInterval = input("مسافة التغيير", numeric = true).apply { setText(gearboxInterval.toString()) }
+        val gLast = input("عداد آخر تغيير", numeric = true).apply { setText(gearboxLast.toString()) }
+        fun twoFields(l1: String, f1: EditText, l2: String, f2: EditText) = row(
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; addView(label(l1)); addView(f1)
+            }.also { weighted(it) },
+            View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(10), 1) },
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; addView(label(l2)); addView(f2)
+            }.also { weighted(it) }
+        )
+        content.addView(card().apply {
+            addView(tv("🎛️ ضبط العداد ومواعيد الزيوت", 17f, slate800, true))
+            addView(label("قراءة العداد الحالية للسيارة (كم):")); addView(odo)
+            addView(tv("إعدادات زيت المحرك والفلتر:", 15f, emerald600, true))
+            addView(twoFields("مسافة التغيير (كم):", eInterval, "عداد آخر تغيير (كم):", eLast))
+            addView(tv("إعدادات زيت الجيربوكس الأوتوماتيك والفلتر:", 15f, c("#4338CA"), true))
+            addView(twoFields("مسافة التغيير (كم):", gInterval, "عداد آخر تغيير (كم):", gLast))
+            addView(bigButton("حفظ الإعدادات", slate900) {
+                odometer = odo.text.toString().toLongOrNull() ?: odometer
+                engineInterval = eInterval.text.toString().toLongOrNull()?.takeIf { it > 0 } ?: engineInterval
+                engineLast = eLast.text.toString().toLongOrNull() ?: engineLast
+                gearboxInterval = gInterval.text.toString().toLongOrNull()?.takeIf { it > 0 } ?: gearboxInterval
+                gearboxLast = gLast.text.toString().toLongOrNull() ?: gearboxLast
+                saveAll(); refreshHeaderOdo(); toast("تم حفظ الإعدادات ✅"); showHome()
+            })
+        })
+        content.addView(card().apply {
+            addView(tv("🗄️ النسخ الاحتياطي ونقل البيانات", 17f, slate800, true))
+            addView(tv("يتم حفظ جميع بياناتك تلقائياً في ذاكرة هاتفك لتعمل بنسبة 100% بدون إنترنت. " +
+                "يمكنك تصدير نسخة احتياطية كملف JSON أو استعادتها في أي وقت.", 13f, slate500)
+                .apply { setPadding(0, dp(8), 0, dp(14)) })
+            addView(row(
+                bigButton("⬇ تصدير نسخة", emerald600) { exportBackup() }.also { weighted(it) },
+                View(this@MainActivity).apply { layoutParams = LinearLayout.LayoutParams(dp(10), 1) },
+                bigButton("⬆ استعادة نسخة", blue600) { importBackup() }.also { weighted(it) }
+            ))
+            addView(Button(this@MainActivity).apply {
+                text = "مسح جميع البيانات والبدء بسجل جديد"; setTextColor(rose600)
+                typeface = Typeface.DEFAULT_BOLD; background = bg(c("#FFF1F2"), 16, 1, c("#FECDD3"))
+                setPadding(0, dp(14), 0, dp(14))
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
+                setOnClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("تأكيد مسح جميع البيانات؟")
+                        .setMessage("سيتم حذف جميع حركات الدخل اليومي والمصاريف المسجلة والبدء بسجل فارغ تماماً. ننصح بتصدير نسخة احتياطية أولاً.")
+                        .setPositiveButton("نعم، امسح الكل") { _, _ ->
+                            txs.clear(); saveAll(); toast("اتمسحت جميع البيانات"); showHome()
+                        }
+                        .setNegativeButton("تراجع", null).show()
+                }
+            })
+        })
+    }
+
+    // ---------- النسخ الاحتياطي ----------
+    private fun backupJson(): String {
+        val arr = JSONArray()
+        txs.forEach { tx -> arr.put(JSONObject().apply {
+            put("id", tx.id); put("type", tx.type); put("amount", tx.amount); put("date", tx.date)
+            put("company", tx.company); put("note", tx.note); put("odometer", tx.odometer)
+        }) }
+        return JSONObject().apply {
+            put("app", "captain-pro"); put("transactions", arr)
+            put("settings", JSONObject().apply {
+                put("odometer", odometer); put("engineInterval", engineInterval)
+                put("engineLast", engineLast); put("gearboxInterval", gearboxInterval)
+                put("gearboxLast", gearboxLast)
+            })
+        }.toString(2)
+    }
+    private fun exportBackup() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE); type = "application/json"
+            putExtra(Intent.EXTRA_TITLE, "captain-pro-backup-${today()}.json")
         }
-        return list
+        startActivityForResult(intent, 41)
+    }
+    private fun importBackup() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"
+        }
+        startActivityForResult(intent, 42)
+    }
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri: Uri = data?.data ?: return
+        if (resultCode != RESULT_OK) return
+        runCatching {
+            if (requestCode == 41) {
+                contentResolver.openOutputStream(uri)?.use { it.write(backupJson().toByteArray()) }
+                toast("تم تصدير النسخة الاحتياطية ✅")
+            } else if (requestCode == 42) {
+                val text = contentResolver.openInputStream(uri)?.bufferedReader()?.readText() ?: ""
+                val obj = JSONObject(text)
+                val arr = obj.optJSONArray("transactions") ?: JSONArray()
+                val restored = mutableListOf<Tx>()
+                for (i in 0 until arr.length()) restored.add(parseTx(arr.getJSONObject(i)))
+                obj.optJSONObject("settings")?.let { s ->
+                    odometer = s.optLong("odometer", odometer)
+                    engineInterval = s.optLong("engineInterval", engineInterval)
+                    engineLast = s.optLong("engineLast", engineLast)
+                    gearboxInterval = s.optLong("gearboxInterval", gearboxInterval)
+                    gearboxLast = s.optLong("gearboxLast", gearboxLast)
+                }
+                txs = restored; saveAll(); refreshHeaderOdo(); toast("تمت استعادة النسخة ✅"); showHome()
+            }
+        }.onFailure { toast("حصلت مشكلة في الملف، جرّب تاني") }
+    }
+
+    // ---------- الحفظ المحلي ----------
+    private fun parseTx(o: JSONObject): Tx {
+        var type = o.optString("type")
+        // ترحيل بيانات النسخة الأولى (v0.1.0)
+        type = when (type) {
+            "عمولة الشركة" -> "commission"
+            "بنزين ووقود" -> "fuel"
+            "صيانة وقطع غيار" -> "maintenance"
+            "غسيل ونظافة" -> "wash"
+            "إيجار ساحة / جراج" -> "garage"
+            "مصاريف أخرى" -> "other"
+            else -> type
+        }
+        return Tx(o.optLong("id"), type, o.optDouble("amount"), o.optString("date"),
+            o.optString("company"), o.optString("note"), o.optLong("odometer"))
+    }
+    private fun saveAll() {
+        val arr = JSONArray()
+        txs.forEach { tx -> arr.put(JSONObject().apply {
+            put("id", tx.id); put("type", tx.type); put("amount", tx.amount); put("date", tx.date)
+            put("company", tx.company); put("note", tx.note); put("odometer", tx.odometer)
+        }) }
+        getSharedPreferences("captain_pro", Context.MODE_PRIVATE).edit()
+            .putString("transactions", arr.toString())
+            .putLong("odometer", odometer).putLong("engineInterval", engineInterval)
+            .putLong("engineLast", engineLast).putLong("gearboxInterval", gearboxInterval)
+            .putLong("gearboxLast", gearboxLast).apply()
+    }
+    private fun loadAll() {
+        val prefs = getSharedPreferences("captain_pro", Context.MODE_PRIVATE)
+        odometer = prefs.getLong("odometer", 0)
+        engineInterval = prefs.getLong("engineInterval", 5000)
+        engineLast = prefs.getLong("engineLast", 0)
+        gearboxInterval = prefs.getLong("gearboxInterval", 40000)
+        gearboxLast = prefs.getLong("gearboxLast", 0)
+        txs = mutableListOf()
+        runCatching {
+            val arr = JSONArray(prefs.getString("transactions", "[]") ?: "[]")
+            for (i in 0 until arr.length()) txs.add(parseTx(arr.getJSONObject(i)))
+        }
     }
 }
