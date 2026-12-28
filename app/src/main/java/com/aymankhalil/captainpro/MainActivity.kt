@@ -462,6 +462,7 @@ class MainActivity : Activity() {
         val oilLife = input("صلاحية الزيت الجديد (كم)", numeric = true)
         val oilLabel = label("صلاحية الزيت الجديد (كم):")
         val oilHint = tv("سيتم تصفير عداد هذا الزيت وضبط التنبيه القادم تلقائياً.", 12f, slate500)
+        var odoGroupRef: LinearLayout? = null
         fun refreshSelection() {
             catButtons.forEach { (key, view) ->
                 view.background = if (key == selected) bg(c("#EFF6FF"), 18, 2, blue600)
@@ -503,7 +504,6 @@ class MainActivity : Activity() {
         val amount = input("0.00", numeric = true, decimal = true)
         val date = dateField()
         val odoField = input("قراءة العداد", numeric = true).apply { setText(odometer.toString()) }
-        var odoGroupRef: LinearLayout? = null
         val note = input("مثال: تفويلة 92، فلتر زيت أصلي، غسيل كيماوي...")
         content.addView(card().apply {
             addView(tv("🧾 تسجيل مصروف أو صيانة جديدة", 16f, slate800, true))
